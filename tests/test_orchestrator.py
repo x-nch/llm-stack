@@ -34,6 +34,11 @@ def _config(tmp_path, reserve_gb: float = 3) -> AppConfig:
         ),
         "wan21-14b": ModelSpec(kind="diffusers", hf_id="x", weight_mb=10750),
         "flux-schnell": ModelSpec(kind="diffusers", hf_id="x", weight_mb=8000),
+        "qwen-image-uncensored": ModelSpec(kind="diffusers", hf_id="x", weight_mb=17000),
+        "wan22-5b": ModelSpec(kind="diffusers", hf_id="x", weight_mb=13000),
+        "prompt-enhancer": ModelSpec(
+            kind="llama", path="/tmp/f.gguf", port=18082, weight_mb=400, max_ctx=4096
+        ),
         "kokoro": ModelSpec(kind="cpu", hf_id="hexgrad/Kokoro-82M"),
         "whisper-tiny": ModelSpec(kind="cpu", hf_id="openai/whisper-tiny"),
     }
@@ -199,3 +204,36 @@ async def test_activate_media_stack_skips_diffusers(make_orch):
     report = await orch.activate(4)
     assert report.active_stack == 4
     assert [m.name for m in report.models if m.state == "running"] == ["ornith"]
+
+
+async def test_status_does_not_report_stale_running(make_orch):
+    from xnch_llm.daemon.state import ModelState, ModelStatus
+
+    orch = make_orch()
+    orch.state.set_model_status(
+        ModelStatus(name="ornith", state=ModelState.RUNNING, pid=999, port=18080, ctx=1)
+    )
+    report = await orch.status()
+    view = next(m for m in report.models if m.name == "ornith")
+    assert view.state != "running"
+
+
+async def test_reaper_loop_reaps_until_cancelled():
+    import asyncio
+
+    from xnch_llm.daemon.orchestrator import reaper_loop
+
+    calls = 0
+
+    class FakeOrch:
+        async def reap_idle(self):
+            nonlocal calls
+            calls += 1
+            return []
+
+    task = asyncio.create_task(reaper_loop(FakeOrch(), 0.01))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert calls >= 2

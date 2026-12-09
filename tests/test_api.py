@@ -10,10 +10,12 @@ async def make_client(tmp_path):
     orchs = []
     clients = []
 
-    def factory(media=None, rag=None, audio=None):
+    def factory(media=None, rag=None, audio=None, search=None):
         config = _config(tmp_path)
         orch = _orchestrator(config, tmp_path, media=media, audio=audio)
-        transport = httpx.ASGITransport(app=create_app(orch, config, orch.state, rag=rag))
+        transport = httpx.ASGITransport(
+            app=create_app(orch, config, orch.state, rag=rag, search=search)
+        )
         client = httpx.AsyncClient(transport=transport, base_url="http://test")
         orchs.append(orch)
         clients.append(client)
@@ -115,7 +117,35 @@ async def test_media_image_with_worker(make_client, tmp_path):
     assert resp.status_code == 200
     assert resp.json()["path"] == str(tmp_path / "img.png")
     assert ("load", "flux-schnell") in fake.calls
-    assert ("image", "a cat") in fake.calls
+    assert any(c[:2] == ("image", "a cat") for c in fake.calls)
+
+
+async def test_media_image_forwards_params(make_client, tmp_path):
+    from xnch_llm.daemon.media_worker import FakeMediaWorker
+
+    fake = FakeMediaWorker(image_path=tmp_path / "img.png")
+    client = make_client(media=fake)
+    resp = await client.post(
+        "/media/image",
+        json={
+            "prompt": "a cat",
+            "steps": 4,
+            "negative_prompt": "blurry",
+            "guidance_scale": 4.5,
+            "seed": 7,
+            "width": 768,
+            "height": 512,
+        },
+    )
+    assert resp.status_code == 200
+    image_call = next(c for c in fake.calls if c[0] == "image")
+    assert image_call[2] == {
+        "negative_prompt": "blurry",
+        "guidance_scale": 4.5,
+        "seed": 7,
+        "width": 768,
+        "height": 512,
+    }
 
 
 async def test_media_video_blocked_by_mutex(make_client):
@@ -158,6 +188,26 @@ async def test_audio_stub_501(client):
     assert (await client.post("/audio/synthesize", json={"text": "x"})).status_code == 501
     resp = await client.post("/audio/transcribe", files={"file": ("a.wav", b"RIFF", "audio/wav")})
     assert resp.status_code == 501
+
+
+async def test_chat_with_tools_runs_loop(make_client):
+    from xnch_llm.daemon.web import SearchResult
+
+    class FakeSearch:
+        async def search(self, query, k):
+            return [SearchResult(title="T1", url="https://a.example", snippet="S1")]
+
+    client = make_client(search=FakeSearch())
+    await client.post("/stacks/1/activate")
+    resp = await client.post(
+        "/chat",
+        json={"messages": [{"role": "user", "content": "hi"}], "model": "ornith", "tools": True},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["content"] == "hello from fake"
+    assert data["tool_calls"][0]["name"] == "web_search"
+    assert "T1" in data["tool_calls"][0]["result"]
 
 
 async def test_chat_with_rag_returns_sources(make_client):
@@ -215,3 +265,90 @@ async def test_artifact_rejects_traversal(client):
 async def test_artifact_missing_404(client):
     resp = await client.get("/media/files/nope.png")
     assert resp.status_code == 404
+
+
+async def test_reaper_lifespan_starts_and_stops():
+    import asyncio
+
+    from xnch_llm.daemon.app import reaper_lifespan
+
+    calls = 0
+
+    class FakeOrch:
+        async def reap_idle(self):
+            nonlocal calls
+            calls += 1
+            return []
+
+    async with reaper_lifespan(FakeOrch(), 0.01):
+        await asyncio.sleep(0.03)
+    observed = calls
+    assert observed >= 1
+    await asyncio.sleep(0.03)
+    assert calls == observed
+
+
+async def test_media_prompt_falls_back_when_model_output_not_json(client):
+    resp = await client.post("/media/prompt", json={"prompt": "a cat"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["positive"] == "a cat"
+    assert body["negative"] == ""
+    assert isinstance(body["seed"], int)
+
+
+async def test_media_edit_with_worker(make_client, tmp_path):
+    from test_media_worker import _png_bytes
+    from xnch_llm.daemon.media_worker import FakeMediaWorker
+
+    fake = FakeMediaWorker(image_path=tmp_path / "edit.png")
+    client = make_client(media=fake)
+    resp = await client.post(
+        "/media/edit",
+        files={"file": ("in.png", _png_bytes(), "image/png")},
+        data={"prompt": "make it night", "strength": "0.6", "seed": "7"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["url"] == "/media/files/edit.png"
+    edit_call = next(c for c in fake.calls if c[0] == "edit")
+    assert edit_call[1] == "make it night"
+    assert edit_call[2] == {"strength": 0.6, "seed": 7}
+
+
+async def test_media_animate_with_worker(make_client, tmp_path):
+    from test_media_worker import _png_bytes
+    from xnch_llm.daemon.media_worker import FakeMediaWorker
+
+    fake = FakeMediaWorker(video_path=tmp_path / "anim.mp4")
+    client = make_client(media=fake)
+    resp = await client.post(
+        "/media/animate",
+        files={"file": ("in.png", _png_bytes(), "image/png")},
+        data={"prompt": "waves"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["url"] == "/media/files/anim.mp4"
+    assert any(c[0] == "animate" and c[1] == "waves" for c in fake.calls)
+
+
+async def test_media_edit_stub_501(client):
+    from test_media_worker import _png_bytes
+
+    resp = await client.post(
+        "/media/edit",
+        files={"file": ("in.png", _png_bytes(), "image/png")},
+        data={"prompt": "x"},
+    )
+    assert resp.status_code == 501
+
+
+async def test_media_edit_bad_image_400(make_client):
+    from xnch_llm.daemon.media_worker import FakeMediaWorker
+
+    client = make_client(media=FakeMediaWorker())
+    resp = await client.post(
+        "/media/edit",
+        files={"file": ("in.png", b"not an image", "image/png")},
+        data={"prompt": "x"},
+    )
+    assert resp.status_code == 400

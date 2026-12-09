@@ -59,3 +59,36 @@ def test_rejects_ctx_over_max(tmp_path):
     _write_minimal(tmp_path, stack1_yaml=MIN_STACK.replace("ctx: 8192", "ctx: 999999"))
     with pytest.raises(ConfigError, match="exceeds max_ctx"):
         load_config(tmp_path)
+
+
+def test_web_settings_defaults():
+    cfg = load_config(CONFIG_DIR)
+    assert cfg.settings.web.provider == "auto"
+    assert cfg.settings.web.searxng_url == "http://127.0.0.1:8888"
+    assert cfg.settings.web.max_results == 5
+
+
+def test_stack7_uncensored_media():
+    cfg = load_config(CONFIG_DIR)
+    assert cfg.stacks[7].name == "uncensored-media"
+    assert cfg.models["chroma1-hd"].kind == ModelKind.DIFFUSERS
+    assert cfg.models["wan22-5b"].kind == ModelKind.DIFFUSERS
+    assert cfg.settings.reaper_interval_s == 60
+
+
+def test_qwen_uncensored_entry():
+    cfg = load_config(CONFIG_DIR)
+    spec = cfg.models["qwen-image-uncensored"]
+    assert spec.kind == ModelKind.DIFFUSERS
+    assert spec.base_hf_id == "Qwen/Qwen-Image-2.1"
+    assert spec.transformer_subfolder == "qwen-image-2.1-step90000-BF16"
+    assert cfg.stacks[7].model("qwen-image-uncensored") is not None
+
+
+def test_base_hf_id_requires_diffusers_kind():
+    from pydantic import ValidationError
+
+    from xnch_llm.config import ModelSpec
+
+    with pytest.raises(ValidationError, match="base_hf_id"):
+        ModelSpec(kind="llama", path="/m.gguf", port=8080, base_hf_id="Qwen/Qwen-Image-2.1")

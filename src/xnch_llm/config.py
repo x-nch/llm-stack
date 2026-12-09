@@ -26,6 +26,8 @@ class ModelSpec(BaseModel):
     weight_mb: int = 0
     kv_mb_per_token: float = 0.0
     extra_args: list[str] = Field(default_factory=list)
+    base_hf_id: str | None = None
+    transformer_subfolder: str | None = None
 
     @model_validator(mode="after")
     def _check_kind(self) -> "ModelSpec":
@@ -36,6 +38,8 @@ class ModelSpec(BaseModel):
                 raise ValueError("llama model requires 'port'")
         elif self.port is not None:
             raise ValueError("only llama models may declare a port")
+        if self.base_hf_id is not None and self.kind != ModelKind.DIFFUSERS:
+            raise ValueError("base_hf_id is only valid for diffusers models")
         return self
 
 
@@ -81,15 +85,26 @@ class RagSettings(BaseModel):
     timeout_s: float = 30.0
 
 
+class WebSettings(BaseModel):
+    provider: str = "duckduckgo"
+    searxng_url: str = ""
+    tavily_api_key: str = ""
+    max_results: int = Field(default=5, ge=1, le=20)
+    fetch_timeout_s: float = 15.0
+    max_fetch_bytes: int = 2_000_000
+
+
 class Settings(BaseModel):
     daemon: DaemonSettings = Field(default_factory=DaemonSettings)
     data_dir: Path = Path.home() / ".xnch" / "data" / "llm-stack"
     llama_server: str = "llama-server"
     auth: AuthSettings = Field(default_factory=AuthSettings)
     rag: RagSettings = Field(default_factory=RagSettings)
+    web: WebSettings = Field(default_factory=WebSettings)
     vram_reserve_gb: float = 3.0
     health_timeout_s: int = 180
     stop_timeout_s: int = 10
+    reaper_interval_s: int = 60
 
 
 class AppConfig(BaseModel):

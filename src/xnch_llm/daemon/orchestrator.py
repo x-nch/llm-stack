@@ -274,17 +274,29 @@ class Orchestrator:
             pass  # no GPU or nvidia-smi unavailable (dev machine) → VRAM shown as unknown
         statuses = self._state.get_model_status()
         processes = self._processes.running()
+        live_names = self._running_names()
         views: list[ModelStatusView] = []
         for name, spec in self._config.models.items():
             st = statuses.get(name)
-            live = processes.get(name)
-            state = "running" if live else (st.state if st else ModelState.STOPPED)
-            ctx = st.ctx if st else None
+            proc = processes.get(name)
+            pid: int | None
+            if name in live_names:
+                state = "running"
+                pid = proc.pid if proc else (st.pid if st else None)
+                ctx = st.ctx if st else None
+            elif st is not None and st.state == ModelState.RUNNING:
+                state = ModelState.UNKNOWN
+                pid = None
+                ctx = None
+            else:
+                state = st.state if st else ModelState.STOPPED
+                pid = st.pid if st else None
+                ctx = st.ctx if st else None
             views.append(
                 ModelStatusView(
                     name=name,
                     state=str(state),
-                    pid=live.pid if live else (st.pid if st else None),
+                    pid=pid,
                     port=spec.port,
                     ctx=ctx,
                     est_vram_mb=estimate_mb(spec, ctx) if ctx else spec.weight_mb,
@@ -314,3 +326,13 @@ class Orchestrator:
                     await self._stop(ref.name)
                 reaped.append(ref.name)
         return reaped
+
+
+async def reaper_loop(orch: Orchestrator, interval_s: float) -> None:
+    """Periodically unload idle non-resident models until cancelled."""
+    while True:
+        await asyncio.sleep(interval_s)
+        try:
+            await orch.reap_idle()
+        except Exception:  # noqa: BLE001, S112 - the reaper must survive transient errors
+            continue

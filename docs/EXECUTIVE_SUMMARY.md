@@ -2,7 +2,7 @@
 
 **Project:** xnch-llm — LLM stack orchestrator for the RTX 3090 box (Node B)
 **Location:** `~/xnchSystems/llm-stack/` (developed on the Mac, deployed to Node B)
-**Status:** Deployed and verified on Node B · 76 tests passing · ruff + mypy strict clean
+**Status:** Deployed and verified on Node B · 107 tests passing · ruff + mypy strict clean
 **Date:** 2026-12-08
 
 ## What was built
@@ -18,14 +18,14 @@ the UI can restart without dropping models.
 | Process manager | llama-server lifecycle (start/health/stop, SIGTERM → SIGKILL), log capture, port-collision protection, only daemon-owned PIDs are ever signalled |
 | Interfaces | REST (chat/security/webui/media/status/stacks/models/events/sessions), `xnch-llm` CLI, Gradio 6-tab UI |
 | State | SQLite: model status, active stack, event log, chat sessions |
-| Integrations | RAG via the `ragd` service (`POST /search`, verified live); diffusers media worker; CPU audio worker (Kokoro TTS + Whisper-tiny STT) with `/audio/*`, CLI and UI tab |
+| Integrations | RAG via the `ragd` service (`POST /search`, verified live); diffusers media worker; CPU audio worker (Kokoro TTS + Whisper-tiny STT) with `/audio/*`, CLI and UI tab; opt-in tool calling with `web_search` + `fetch_url` (SSRF-guarded), DDG/SearxNG/Tavily backends |
 | Config | 9-model registry, 6 stack profiles, constraints, settings as YAML |
 
 ## Key decisions
 
 - **Daemon + thin clients** over a monolith or Docker Compose: one owner of VRAM, headless-capable,
   UI restarts don't drop models.
-- **Six stacks** (all-in-one, max-security, reasoning, media, webui-dev, agentic) per the final
+- **Seven stacks** (all-in-one, max-security, reasoning, media, webui-dev, agentic, uncensored-media) per the final
   planning docs, reconciled from a set of conflicting drafts.
 - **UI-TARS removed** at the user's request; freed headroom went to Security 32K (Stack 1) and
   Ornith 32K (Stack 2). The mutex mechanism remains configurable.
@@ -49,7 +49,9 @@ the UI can restart without dropping models.
 
 - **Audio (done)**: Kokoro-82M TTS and Whisper-tiny STT run on the CPU via `/audio/synthesize` and
   `/audio/transcribe` (CLI `speak`/`transcribe`, Audio tab in the UI); verified live with zero VRAM.
-- **Media generation**: FLUX.1-schnell is downloaded (~32 GB in the HF cache) and verified live:
+- **Media generation**: FLUX.1-schnell, CHROMA1-HD and Wan2.2-TI2V-5B are downloaded and verified
+  live (peaks: Flux 14.4 GB, Chroma 14.0 GB, Wan 15.8 GB total GPU use); stack 7
+  (uncensored-media) loads one media model at a time. Details for Flux: FLUX.1-schnell verified: 
   `/media/image` generated a 1024x1024 PNG at a measured peak of 14.4 GB total GPU use (ours ~11 GB
   plus foreign workloads), and unload releases it. Wan2.1 weights are not downloaded yet (the
   `wan21-1.3b` hf_id now points at the Diffusers-layout repo); `/media/video` remains untested.

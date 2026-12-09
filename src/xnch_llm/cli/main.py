@@ -60,6 +60,7 @@ def serve(
         media=make_media_worker(data_dir),
         audio=make_audio_worker(data_dir),
     )
+    state.reconcile(live_pids={proc.pid for proc in orch.processes.running().values()})
     rag = HttpRagClient(cfg.settings.rag.base_url, timeout=cfg.settings.rag.timeout_s)
     uvicorn.run(
         create_app(orch, cfg, state, rag=rag),
@@ -119,8 +120,18 @@ def vram() -> None:
 
 
 @app.command()
-def chat(message: str, model: str | None = None, stream: bool = False, rag: bool = False) -> None:
-    _print(_client().chat([{"role": "user", "content": message}], model=model, use_rag=rag))
+def chat(
+    message: str,
+    model: str | None = None,
+    stream: bool = False,
+    rag: bool = False,
+    web: bool = False,
+) -> None:
+    _print(
+        _client().chat(
+            [{"role": "user", "content": message}], model=model, use_rag=rag, tools=web
+        )
+    )
 
 
 @app.command()

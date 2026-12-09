@@ -1,9 +1,12 @@
+import asyncio
+import random
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Any
 
 import httpx
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
@@ -12,9 +15,12 @@ from ..config import AppConfig
 from ..errors import ModelNotLoaded, XnchLlmError
 from .audio_worker import StubAudioWorker
 from .media_worker import StubMediaWorker
-from .orchestrator import Orchestrator, StatusReport
+from .orchestrator import Orchestrator, StatusReport, reaper_loop
+from .prompt_enhancer import ENHANCE_SYSTEM_PROMPT, parse_enhancement
 from .rag import RagClient, assemble_rag_messages
 from .state import StateStore
+from .tools import ToolExecutor, run_tool_loop
+from .web import WebSearchProvider, make_search_provider
 
 _HTTP_STATUS = {
     "config_error": 400,
@@ -41,6 +47,7 @@ class ChatRequest(BaseModel):
     stream: bool = False
     use_rag: bool = False
     rag_k: int | None = None
+    tools: bool = False
 
 
 class SecurityRequest(BaseModel):
@@ -60,6 +67,16 @@ class MediaRequest(BaseModel):
     prompt: str
     steps: int = Field(default=4, ge=1, le=50)
     model: str | None = None
+    negative_prompt: str | None = None
+    guidance_scale: float | None = Field(default=None, gt=0)
+    seed: int | None = None
+    width: int | None = Field(default=None, ge=64, le=2048)
+    height: int | None = Field(default=None, ge=64, le=2048)
+
+
+class PromptEnhanceRequest(BaseModel):
+    prompt: str = Field(min_length=1)
+    seed: int | None = None
 
 
 class AudioRequest(BaseModel):
@@ -83,13 +100,28 @@ def _default_chat_model(running: set[str]) -> str:
     raise ModelNotLoaded("no chat-capable model is loaded")
 
 
+@asynccontextmanager
+async def reaper_lifespan(orch: Orchestrator, interval_s: float) -> AsyncIterator[None]:
+    task = asyncio.create_task(reaper_loop(orch, interval_s))
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
 def create_app(
     orchestrator: Orchestrator,
     config: AppConfig,
     state: StateStore,
     rag: RagClient | None = None,
+    search: WebSearchProvider | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="xnch-llmd")
+    lifespan = lambda _app: reaper_lifespan(  # FastAPI lifespan adapter
+        orchestrator, config.settings.reaper_interval_s
+    )
+    app = FastAPI(title="xnch-llmd", lifespan=lifespan)
     security = HTTPBasic(auto_error=False)
 
     def check_auth(
@@ -220,6 +252,33 @@ def create_app(
                 ]
             except httpx.HTTPError as exc:
                 rag_warning = f"rag service unavailable: {exc}"
+        if req.tools:
+            search_provider = search or make_search_provider(config.settings.web)
+            executor = ToolExecutor(search_provider, config.settings.web.max_results)
+
+            async def complete(tool_payload: dict[str, Any]) -> dict[str, Any]:
+                async with httpx.AsyncClient(timeout=None) as client:
+                    resp = await client.post(
+                        f"http://127.0.0.1:{port}/v1/chat/completions", json=tool_payload
+                    )
+                    data: dict[str, Any] = resp.json()
+                    return data
+
+            content, records = await run_tool_loop(complete, messages, executor)
+            if req.session_id:
+                state.add_message(req.session_id, "user", req.messages[-1].content)
+                state.add_message(req.session_id, "assistant", content)
+            return {
+                "content": content,
+                "model": model,
+                "usage": None,
+                "sources": sources,
+                "rag_warning": rag_warning,
+                "tool_calls": [
+                    {"name": r.name, "arguments": r.arguments, "result": r.result}
+                    for r in records
+                ],
+            }
         payload = {"messages": messages, "stream": req.stream}
         if req.stream:
 
@@ -296,8 +355,9 @@ def create_app(
         if isinstance(orchestrator.media, StubMediaWorker):
             raise _media_not_installed()
         model = req.model or "flux-schnell"
+        params = req.model_dump(exclude={"prompt", "steps", "model"}, exclude_none=True)
         await orchestrator.load_model(model)
-        path = await orchestrator.media.generate_image(req.prompt, req.steps)
+        path = await orchestrator.media.generate_image(req.prompt, req.steps, **params)
         return {
             "path": str(path),
             "url": f"/media/files/{Path(path).name}",
@@ -309,13 +369,35 @@ def create_app(
         if isinstance(orchestrator.media, StubMediaWorker):
             raise _media_not_installed()
         model = req.model or "wan21-14b"
+        params = req.model_dump(exclude={"prompt", "steps", "model"}, exclude_none=True)
         await orchestrator.load_model(model)
-        path = await orchestrator.media.generate_video(req.prompt, req.steps)
+        path = await orchestrator.media.generate_video(req.prompt, req.steps, **params)
         return {
             "path": str(path),
             "url": f"/media/files/{Path(path).name}",
             "model": model,
         }
+
+    @app.post("/media/prompt", dependencies=[Depends(check_auth)])
+    async def media_prompt(req: PromptEnhanceRequest) -> dict[str, Any]:
+        await orchestrator.load_model("prompt-enhancer")
+        port = _loaded_port("prompt-enhancer")
+        resp = await _chat_completion(
+            port,
+            {
+                "messages": [
+                    {"role": "system", "content": ENHANCE_SYSTEM_PROMPT},
+                    {"role": "user", "content": req.prompt},
+                ],
+                "stream": False,
+                "temperature": 0.3,
+                "max_tokens": 256,
+            },
+        )
+        text = resp.json()["choices"][0]["message"]["content"]
+        parsed = parse_enhancement(text, req.prompt)
+        seed = req.seed if req.seed is not None else random.randint(0, 2**31 - 1)
+        return {"positive": parsed["positive"], "negative": parsed["negative"], "seed": seed}
 
     @app.post("/audio/synthesize", dependencies=[Depends(check_auth)])
     async def audio_synthesize(req: AudioRequest) -> dict[str, Any]:
@@ -337,6 +419,60 @@ def create_app(
         await orchestrator.load_model("whisper-tiny")
         text = await orchestrator.audio.transcribe(await file.read())
         return {"text": text, "model": "whisper-tiny"}
+
+    def _validate_image(data: bytes) -> None:
+        import io
+
+        from PIL import Image, UnidentifiedImageError
+
+        try:
+            Image.open(io.BytesIO(data)).verify()
+        except (UnidentifiedImageError, OSError) as exc:
+            raise HTTPException(400, "invalid image file") from exc
+
+    @app.post("/media/edit", dependencies=[Depends(check_auth)])
+    async def media_edit(
+        file: Annotated[UploadFile, File()],
+        prompt: Annotated[str, Form(min_length=1)],
+        steps: Annotated[int, Form(ge=1, le=50)] = 20,
+        strength: Annotated[float, Form(gt=0, le=1)] = 0.6,
+        model: Annotated[str | None, Form()] = None,
+        negative_prompt: Annotated[str | None, Form()] = None,
+        seed: Annotated[int | None, Form()] = None,
+    ) -> dict[str, Any]:
+        if isinstance(orchestrator.media, StubMediaWorker):
+            raise _media_not_installed()
+        data = await file.read()
+        _validate_image(data)
+        target = model or "qwen-image-uncensored"
+        params: dict[str, Any] = {}
+        if negative_prompt:
+            params["negative_prompt"] = negative_prompt
+        if seed is not None:
+            params["seed"] = seed
+        await orchestrator.load_model(target)
+        path = await orchestrator.media.edit_image(data, prompt, steps, strength, **params)
+        return {"path": str(path), "url": f"/media/files/{Path(path).name}", "model": target}
+
+    @app.post("/media/animate", dependencies=[Depends(check_auth)])
+    async def media_animate(
+        file: Annotated[UploadFile, File()],
+        prompt: Annotated[str, Form(min_length=1)],
+        steps: Annotated[int, Form(ge=1, le=50)] = 8,
+        model: Annotated[str | None, Form()] = None,
+        seed: Annotated[int | None, Form()] = None,
+    ) -> dict[str, Any]:
+        if isinstance(orchestrator.media, StubMediaWorker):
+            raise _media_not_installed()
+        data = await file.read()
+        _validate_image(data)
+        target = model or "wan22-5b"
+        params: dict[str, Any] = {}
+        if seed is not None:
+            params["seed"] = seed
+        await orchestrator.load_model(target)
+        path = await orchestrator.media.animate_image(data, prompt, steps, **params)
+        return {"path": str(path), "url": f"/media/files/{Path(path).name}", "model": target}
 
     @app.get("/sessions/{session_id}", dependencies=[Depends(check_auth)])
     async def get_session(session_id: str) -> dict[str, Any]:

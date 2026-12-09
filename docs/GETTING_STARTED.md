@@ -53,6 +53,12 @@ The Gradio UI:
 xnch-llm ui --daemon-url http://127.0.0.1:8765   # http://127.0.0.1:7860
 ```
 
+UI tabs: **Chat** (streamed chat with the loaded model) · **Security** (question + optional code
+file + auto-load) · **Media Gen** (Flux prompt/steps; deactivate the stack first) · **Audio**
+(mic/upload → transcript; text → speech playback) · **WebUI Dev** (prompt + framework/component →
+generated code) · **Settings** (stack table, activate/deactivate, load/unload, status JSON).
+From the Mac, tunnel both ports: `ssh -f -N -L 7860:127.0.0.1:7860 -L 8765:127.0.0.1:8765 node-b`.
+
 ## 4. Stack profiles
 
 | Stack | Users | Models |
@@ -63,6 +69,7 @@ xnch-llm ui --daemon-url http://127.0.0.1:8765   # http://127.0.0.1:7860
 | 4 media | 1 | Ornith 16K + Flux/Wan load-unload (Flux verified; Wan weights not downloaded) |
 | 5 webui-dev | 1 | Coder-14B 128K |
 | 6 agentic | 1 | Coder-14B 96K, 5 slots (main 64K + 4 agents × 8K) |
+| 7 uncensored-media | 1 | CHROMA1-HD (image) / Wan2.2-TI2V-5B (video), one loaded at a time |
 
 Only one stack is active at a time; switching is transactional and idempotent. A start is
 refused when `free VRAM < estimate + 3 GB reserve` unless forced (`--force` / `?force=true`).
@@ -81,13 +88,44 @@ curl -X POST http://127.0.0.1:8765/media/image -H 'content-type: application/jso
   -d '{"prompt":"a red barn at dawn","steps":4}'
 ```
 
-Media generation is available in the UI Media Gen tab (or the REST call above). FLUX.1-schnell
-weights live in the shared HF cache (~32 GB); Wan2.1 video weights are not downloaded yet.
+Media generation is available in the UI Media Gen tab (model dropdown, image/video toggle) or
+the REST calls above. Cached diffusers models: FLUX.1-schnell (stack 4), CHROMA1-HD and
+Wan2.2-TI2V-5B (stack 7). Wan2.1 weights are not downloaded.
 Image generation needs the VRAM guard satisfied: free VRAM >= 11 GB estimate + 3 GB reserve, so
 deactivate running stacks first (`xnch-llm stack off`).
 
 Audio runs on the CPU (Kokoro-82M TTS, Whisper-tiny STT) and never consumes VRAM; install
 the optional extra with `pip install -e '.[audio]'`.
+
+### Web access (tool calling)
+
+Any loaded chat model can search the web and read pages when you opt in:
+
+```bash
+xnch-llm chat "What is the latest llama.cpp release?" --web
+curl -X POST http://127.0.0.1:8765/chat -H 'content-type: application/json' \
+  -d '{"messages":[{"role":"user","content":"latest llama.cpp release?"}],"tools":true}'
+```
+
+The UI Chat tab has a **Web access** checkbox. The daemon runs the agent loop (max 3 rounds)
+with two tools: `web_search` and `fetch_url`, and returns a `tool_calls` trace next to the answer.
+Tool requests are non-streaming. Configure the backend in `config/settings.yaml`:
+
+```yaml
+web:
+  provider: auto            # auto | duckduckgo | searxng | tavily
+  searxng_url: http://127.0.0.1:8888   # local SearxNG (docker container xnch-searxng)
+  tavily_api_key: ""        # optional fallback for "auto"
+  max_results: 5
+```
+
+`provider: auto` chains every configured backend in order (SearxNG → Tavily → DDG) and uses the
+first that returns results. A local SearxNG runs as the docker container `xnch-searxng`
+(`docker start|stop|logs xnch-searxng`, JSON API enabled, bound to 127.0.0.1:8888).
+
+Fetched web content is untrusted: `fetch_url` refuses non-public targets (loopback, private and
+link-local addresses, on every redirect hop), only reads text content, and results are truncated
+before they reach the model.
 
 Full endpoint list: `docs/superpowers/specs/2026-12-08-llm-stack-orchestrator-design.md` §10.
 

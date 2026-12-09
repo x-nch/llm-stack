@@ -19,6 +19,15 @@ dependencies = [
 [project.optional-dependencies]
 ui = ["gradio>=5.0"]
 audio = ["kokoro>=0.9.4", "soundfile>=0.12"]
+media = [
+    "diffusers",
+    "transformers",
+    "accelerate",
+    "bitsandbytes",
+    "tiktoken",
+    "sentencepiece",
+    "opencv-python-headless",
+]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "ruff>=0.5", "mypy>=1.10", "types-PyYAML"]
 
 [project.scripts]

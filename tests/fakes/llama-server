@@ -61,11 +61,30 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.flush()
                 self.wfile.write(b"data: [DONE]\n\n")
             else:
+                messages = payload.get("messages") or []
+                wants_tools = bool(payload.get("tools")) and not any(
+                    m.get("role") == "tool" for m in messages
+                )
+                if wants_tools:
+                    message = {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call-1",
+                                "type": "function",
+                                "function": {
+                                    "name": "web_search",
+                                    "arguments": "{\"query\": \"hi\"}",
+                                },
+                            }
+                        ],
+                    }
+                else:
+                    message = {"role": "assistant", "content": "hello from fake"}
                 body = json.dumps(
                     {
-                        "choices": [
-                            {"message": {"role": "assistant", "content": "hello from fake"}}
-                        ],
+                        "choices": [{"message": message}],
                         "usage": {"prompt_tokens": 3, "completion_tokens": 3},
                         "model": args.m,
                     }

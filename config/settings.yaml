@@ -8,9 +8,18 @@ auth:
   username: xnch
   password: ""
 vram_reserve_gb: 3
+reaper_interval_s: 60
 health_timeout_s: 180
 stop_timeout_s: 10
 rag:
   base_url: http://127.0.0.1:8000
   k: 8
   timeout_s: 30
+
+web:
+  provider: auto
+  searxng_url: http://127.0.0.1:8888
+  tavily_api_key: ""
+  max_results: 5
+  fetch_timeout_s: 15
+  max_fetch_bytes: 2000000

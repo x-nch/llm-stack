@@ -66,3 +66,20 @@ def test_transcribe_hits_daemon(monkeypatch, tmp_path):
     assert result.exit_code == 0
     assert calls["path"] == wav
     assert "hi" in result.output
+
+
+def test_chat_web_flag(monkeypatch):
+    seen = {}
+
+    class FakeClient:
+        def __init__(self, base_url):
+            pass
+
+        def chat(self, messages, model=None, use_rag=False, tools=False):
+            seen["tools"] = tools
+            return {"content": "ok"}
+
+    monkeypatch.setattr("xnch_llm.cli.main.RestClient", FakeClient)
+    result = runner.invoke(app, ["chat", "hi", "--web"])
+    assert result.exit_code == 0
+    assert seen["tools"] is True

@@ -47,10 +47,17 @@ class RestClient:
         messages: list[dict[str, str]],
         model: str | None = None,
         use_rag: bool = False,
+        tools: bool = False,
     ) -> dict[str, Any]:
         resp = self._http.post(
             "/chat",
-            json={"messages": messages, "model": model, "stream": False, "use_rag": use_rag},
+            json={
+                "messages": messages,
+                "model": model,
+                "stream": False,
+                "use_rag": use_rag,
+                "tools": tools,
+            },
         )
         resp.raise_for_status()
         return cast(dict[str, Any], resp.json())
@@ -88,7 +95,89 @@ class RestClient:
         path.write_bytes(resp.content)
         return path
 
-    def media_image(self, prompt: str, steps: int = 4, model: str | None = None) -> dict[str, Any]:
+    def security(
+        self, query: str, code: str | None = None, auto_load: bool = False
+    ) -> dict[str, Any]:
         return self.post_json(
-            "/media/image", {"prompt": prompt, "steps": steps, "model": model}, timeout=None
+            "/security", {"query": query, "code": code, "auto_load": auto_load}, timeout=None
         )
+
+    def webui(
+        self,
+        prompt: str,
+        framework: str = "html",
+        component: str = "page",
+        auto_load: bool = False,
+    ) -> dict[str, Any]:
+        return self.post_json(
+            "/webui",
+            {
+                "prompt": prompt,
+                "framework": framework,
+                "component": component,
+                "auto_load": auto_load,
+            },
+            timeout=None,
+        )
+
+    def media_image(
+        self, prompt: str, steps: int = 4, model: str | None = None, **params: Any
+    ) -> dict[str, Any]:
+        return self.post_json(
+            "/media/image",
+            {"prompt": prompt, "steps": steps, "model": model, **params},
+            timeout=None,
+        )
+
+    def media_video(
+        self, prompt: str, steps: int = 4, model: str | None = None, **params: Any
+    ) -> dict[str, Any]:
+        return self.post_json(
+            "/media/video",
+            {"prompt": prompt, "steps": steps, "model": model, **params},
+            timeout=None,
+        )
+
+    def _post_image(self, endpoint: str, path: str | Path, data: dict[str, Any]) -> dict[str, Any]:
+        file_path = Path(path)
+        form = {key: str(value) for key, value in data.items() if value is not None}
+        with file_path.open("rb") as fh:
+            resp = self._http.post(
+                endpoint,
+                files={"file": (file_path.name, fh, "image/png")},
+                data=form,
+                timeout=None,
+            )
+        resp.raise_for_status()
+        return cast(dict[str, Any], resp.json())
+
+    def edit_image(
+        self,
+        path: str | Path,
+        prompt: str,
+        steps: int = 20,
+        strength: float = 0.6,
+        model: str | None = None,
+        **params: Any,
+    ) -> dict[str, Any]:
+        data = {"prompt": prompt, "steps": steps, "strength": strength, "model": model}
+        data.update({key: value for key, value in params.items() if value is not None})
+        return self._post_image("/media/edit", path, data)
+
+    def animate_image(
+        self,
+        path: str | Path,
+        prompt: str,
+        steps: int = 8,
+        model: str | None = None,
+        **params: Any,
+    ) -> dict[str, Any]:
+        data = {"prompt": prompt, "steps": steps, "model": model}
+        data.update({key: value for key, value in params.items() if value is not None})
+        return self._post_image("/media/animate", path, data)
+
+    def models(self) -> dict[str, Any]:
+        return self._get("/models")
+
+    def enhance_prompt(self, prompt: str, seed: int | None = None) -> dict[str, Any]:
+        return self.post_json("/media/prompt", {"prompt": prompt, "seed": seed}, timeout=None)

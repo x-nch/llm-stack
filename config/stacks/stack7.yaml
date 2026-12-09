@@ -1,0 +1,7 @@
+id: 7
+name: uncensored-media
+users: 1
+models:
+  - {name: chroma1-hd, idle_timeout_s: 600}
+  - {name: wan22-5b, idle_timeout_s: 600}
+  - {name: qwen-image-uncensored, idle_timeout_s: 600}
