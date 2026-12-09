@@ -1,0 +1,12 @@
+.venv/
+vendor/
+models/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+x-nch@192.168.1.9lm-stack/
