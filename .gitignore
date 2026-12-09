@@ -10,3 +10,4 @@ __pycache__/
 build/
 dist/
 x-nch@192.168.1.9lm-stack/
+session-ses_*.md

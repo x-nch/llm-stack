@@ -89,7 +89,19 @@ curl -X POST http://127.0.0.1:8765/media/image -H 'content-type: application/jso
 ```
 
 Media generation is available in the UI Media Gen tab (model dropdown, image/video toggle) or
-the REST calls above. Cached diffusers models: FLUX.1-schnell (stack 4), CHROMA1-HD and
+the REST calls above. To edit or animate an existing image, upload it (or click "Use last
+result") and use the Edit/Animate buttons, or:
+
+```bash
+curl -X POST http://127.0.0.1:8765/media/edit \
+  -F "file=@photo.png" -F "prompt=make it night, moonlit" -F "strength=0.6" -F "steps=20"
+curl -X POST http://127.0.0.1:8765/media/animate \
+  -F "file=@photo.png" -F "prompt=gentle camera pan" -F "steps=8"
+```
+
+Editing is verified with FLUX.1-schnell (`model=flux-schnell`). Qwen-Image-2.1 editing and
+Wan2.2 image-to-video are not supported yet: the 2.1 transformer needs a newer edit pipeline,
+and Wan2.2 needs its modular pipeline API. Cached diffusers models: FLUX.1-schnell (stack 4), CHROMA1-HD and
 Wan2.2-TI2V-5B (stack 7). Wan2.1 weights are not downloaded.
 Image generation needs the VRAM guard satisfied: free VRAM >= 11 GB estimate + 3 GB reserve, so
 deactivate running stacks first (`xnch-llm stack off`).

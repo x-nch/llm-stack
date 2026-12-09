@@ -18,7 +18,7 @@ the UI can restart without dropping models.
 | Process manager | llama-server lifecycle (start/health/stop, SIGTERM → SIGKILL), log capture, port-collision protection, only daemon-owned PIDs are ever signalled |
 | Interfaces | REST (chat/security/webui/media/status/stacks/models/events/sessions), `xnch-llm` CLI, Gradio 6-tab UI |
 | State | SQLite: model status, active stack, event log, chat sessions |
-| Integrations | RAG via the `ragd` service (`POST /search`, verified live); diffusers media worker; CPU audio worker (Kokoro TTS + Whisper-tiny STT) with `/audio/*`, CLI and UI tab; opt-in tool calling with `web_search` + `fetch_url` (SSRF-guarded), DDG/SearxNG/Tavily backends |
+| Integrations | RAG via the `ragd` service (`POST /search`, verified live); diffusers media worker (txt2img, video, img2img edit verified with Flux, `Wan2.2`/`Qwen-2.1` edit pending); CPU audio worker (Kokoro TTS + Whisper-tiny STT) with `/audio/*`, CLI and UI tab; 0.5B abliterated prompt enhancer (`/media/prompt`); opt-in tool calling with `web_search` + `fetch_url` (SSRF-guarded), DDG/SearxNG/Tavily backends |
 | Config | 9-model registry, 6 stack profiles, constraints, settings as YAML |
 
 ## Key decisions
