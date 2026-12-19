@@ -129,7 +129,7 @@ def chat(
 ) -> None:
     _print(
         _client().chat(
-            [{"role": "user", "content": message}], model=model, use_rag=rag, tools=web
+            [{"role": "user", "content": message}], model=model, use_rag=rag, server_tools=web
         )
     )
 

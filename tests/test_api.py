@@ -219,7 +219,7 @@ async def test_chat_with_tools_runs_loop(make_client):
     await client.post("/stacks/1/activate")
     resp = await client.post(
         "/chat",
-        json={"messages": [{"role": "user", "content": "hi"}], "model": "ornith", "tools": True},
+        json={"messages": [{"role": "user", "content": "hi"}], "model": "ornith", "server_tools": True},
     )
     assert resp.status_code == 200
     data = resp.json()
@@ -395,3 +395,16 @@ async def test_media_edit_bad_image_400(make_client):
         data={"prompt": "x"},
     )
     assert resp.status_code == 400
+
+
+async def test_tools_rejected_when_model_has_no_tool_support(client):
+    resp = await client.post(
+        "/chat",
+        json={
+            "model": "prompt-enhancer",
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{"type": "function", "function": {"name": "x", "parameters": {}}}],
+        },
+    )
+    assert resp.status_code == 400
+    assert "does not support tool calling" in resp.json()["detail"]

@@ -47,7 +47,7 @@ class RestClient:
         messages: list[dict[str, str]],
         model: str | None = None,
         use_rag: bool = False,
-        tools: bool = False,
+        server_tools: bool = False,
     ) -> dict[str, Any]:
         resp = self._http.post(
             "/chat",
@@ -56,7 +56,7 @@ class RestClient:
                 "model": model,
                 "stream": False,
                 "use_rag": use_rag,
-                "tools": tools,
+                "server_tools": server_tools,
             },
         )
         resp.raise_for_status()

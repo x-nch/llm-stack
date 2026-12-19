@@ -37,7 +37,7 @@ class StackClient(Protocol):
         messages: list[dict[str, str]],
         model: str | None = None,
         use_rag: bool = False,
-        tools: bool = False,
+        server_tools: bool = False,
     ) -> dict[str, Any]: ...
     def synthesize(self, text: str, voice: str = "af_heart", speed: float = 1.0) -> dict[str, Any]: ...
     def transcribe(self, path: str | Path) -> dict[str, Any]: ...
@@ -92,7 +92,7 @@ def build_ui(client: StackClient) -> gr.Blocks:
         if not message.strip():
             return history, ""
         try:
-            reply = client.chat([{"role": "user", "content": message}], tools=web)
+            reply = client.chat([{"role": "user", "content": message}], server_tools=web)
             assistant = reply["content"]
         except Exception as exc:  # noqa: BLE001 - surface any daemon error in the chat
             assistant = f"error: {_daemon_error(exc)}"

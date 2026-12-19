@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
 
-from ..config import AppConfig
+from ..config import AppConfig, ToolMode
 from ..errors import ModelNotLoaded, XnchLlmError
 from .audio_worker import StubAudioWorker
 from .media_worker import StubMediaWorker
@@ -47,7 +47,9 @@ class ChatRequest(BaseModel):
     stream: bool = False
     use_rag: bool = False
     rag_k: int | None = None
-    tools: bool = False
+    server_tools: bool = False
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: str | dict[str, Any] | None = None
 
 
 class SecurityRequest(BaseModel):
@@ -257,6 +259,14 @@ def create_app(
     @app.post("/chat", dependencies=[Depends(check_auth)], response_model=None)
     async def chat(req: ChatRequest) -> StreamingResponse | dict[str, Any]:
         model = req.model or _default_chat_model(set(orchestrator.processes.running()))
+        mode = ToolMode.NONE
+        if req.tools:
+            spec = config.models.get(model)
+            mode = spec.tools.mode if spec else ToolMode.NONE
+            if mode == ToolMode.NONE:
+                raise HTTPException(400, f"model {model!r} does not support tool calling")
+            if req.stream:
+                raise HTTPException(400, "streaming is not supported with tools")
         port = _loaded_port(model)
         messages = [m.model_dump() for m in req.messages]
         sources: list[dict[str, Any]] = []
@@ -276,7 +286,7 @@ def create_app(
                 ]
             except httpx.HTTPError as exc:
                 rag_warning = f"rag service unavailable: {exc}"
-        if req.tools:
+        if req.server_tools:
             search_provider = search or make_search_provider(config.settings.web)
             executor = ToolExecutor(search_provider, config.settings.web.max_results)
 

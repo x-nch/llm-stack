@@ -75,11 +75,11 @@ def test_chat_web_flag(monkeypatch):
         def __init__(self, base_url):
             pass
 
-        def chat(self, messages, model=None, use_rag=False, tools=False):
-            seen["tools"] = tools
+        def chat(self, messages, model=None, use_rag=False, server_tools=False):
+            seen["server_tools"] = server_tools
             return {"content": "ok"}
 
     monkeypatch.setattr("xnch_llm.cli.main.RestClient", FakeClient)
     result = runner.invoke(app, ["chat", "hi", "--web"])
     assert result.exit_code == 0
-    assert seen["tools"] is True
+    assert seen["server_tools"] is True
