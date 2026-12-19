@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from xnch_llm.config import ModelSpec
+from xnch_llm.config import ModelSpec, ToolMode, ToolSpec
 from xnch_llm.daemon.process_manager import ProcessManager, build_flags
 from xnch_llm.errors import ModelLoadFailed, PortInUse
 
@@ -76,3 +76,12 @@ async def test_health_timeout_raises_and_cleans_up(tmp_path):
     with pytest.raises(ModelLoadFailed, match="health"):
         await pm.start("ornith", _spec(port), ctx=4096)
     assert "ornith" not in pm.running()
+
+
+def test_build_flags_adds_jinja_when_enabled():
+    spec = _spec(8080, tools=ToolSpec(mode=ToolMode.NATIVE, jinja=True))
+    assert "--jinja" in build_flags(spec, ctx=8192)
+
+
+def test_build_flags_no_jinja_by_default():
+    assert "--jinja" not in build_flags(_spec(8080), ctx=8192)
