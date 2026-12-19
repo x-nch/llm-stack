@@ -24,3 +24,54 @@ def test_render_includes_name_description_and_params():
 def test_render_accepts_bare_function_dicts():
     text = render_tools_prompt([TOOLS[0]["function"]])
     assert "web_search" in text
+
+from xnch_llm.daemon.tool_calls import parse_tool_calls
+
+
+def test_parse_single_call_strips_markup():
+    text = 'Sure.\n<tool_call>{"name": "web_search", "arguments": {"query": "x"}}</tool_call>'
+    content, calls = parse_tool_calls(text)
+    assert content == "Sure."
+    assert calls == [
+        {
+            "id": "call_0",
+            "type": "function",
+            "function": {"name": "web_search", "arguments": '{"query": "x"}'},
+        }
+    ]
+
+
+def test_parse_multiple_calls_and_aliases():
+    text = (
+        '<tool_call>{"name": "a", "arguments": {}}</tool_call>'
+        '<tool_call>{"tool": "b", "args": {"n": 1}}</tool_call>'
+    )
+    _, calls = parse_tool_calls(text)
+    assert [c["function"]["name"] for c in calls] == ["a", "b"]
+    assert calls[1]["id"] == "call_1"
+
+
+def test_parse_skips_invalid_blocks():
+    _, calls = parse_tool_calls("<tool_call>not json</tool_call><tool_call>{\"name\": \"ok\"}</tool_call>")
+    assert [c["function"]["name"] for c in calls] == ["ok"]
+
+
+def test_parse_string_arguments_decoded():
+    _, calls = parse_tool_calls('<tool_call>{"name": "a", "arguments": "{\\"k\\": 2}"}</tool_call>')
+    assert calls[0]["function"]["arguments"] == '{"k": 2}'
+
+
+def test_parse_plain_text_untouched():
+    content, calls = parse_tool_calls("hello there")
+    assert content == "hello there" and calls == []
+
+
+def test_parse_json_protocol_list():
+    content, calls = parse_tool_calls('[{"name": "a", "arguments": {"x": 1}}]', protocol="json")
+    assert content == ""
+    assert calls[0]["function"]["name"] == "a"
+
+
+def test_parse_json_protocol_non_call_keeps_text():
+    content, calls = parse_tool_calls('{"answer": 42}', protocol="json")
+    assert content == '{"answer": 42}' and calls == []
