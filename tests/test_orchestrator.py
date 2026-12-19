@@ -42,6 +42,7 @@ def _config(tmp_path, reserve_gb: float = 3) -> AppConfig:
         ),
         "kokoro": ModelSpec(kind="cpu", hf_id="hexgrad/Kokoro-82M"),
         "whisper-tiny": ModelSpec(kind="cpu", hf_id="openai/whisper-tiny"),
+        "whisper-large-v3": ModelSpec(kind="cpu", hf_id="Systran/faster-whisper-large-v3"),
     }
     stacks = {
         1: StackSpec(id=1, name="s1", models=[StackModel(name="ornith", ctx=8192, resident=True)]),

@@ -199,7 +199,7 @@ async def test_audio_transcribe_with_worker(make_client):
         "/audio/transcribe", files={"file": ("a.wav", b"RIFF", "audio/wav")}
     )
     assert resp.status_code == 200
-    assert resp.json() == {"text": "hi there", "model": "whisper-tiny"}
+    assert resp.json() == {"text": "hi there", "model": "whisper-large-v3"}
 
 
 async def test_audio_stub_501(client):

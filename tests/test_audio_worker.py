@@ -74,7 +74,7 @@ async def test_generate_requires_loaded_model(tmp_path):
     worker = RealAudioWorker(tmp_path, tts_factory=fake_tts_factory, stt_factory=FakeStt)
     with pytest.raises(RuntimeError, match="not loaded"):
         await worker.synthesize("hi", voice="af_heart", speed=1.0)
-    with pytest.raises(RuntimeError, match="not loaded"):
+    with pytest.raises(RuntimeError, match="no whisper model loaded"):
         await worker.transcribe(b"x")
 
 
