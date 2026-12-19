@@ -14,6 +14,19 @@ class ModelKind(StrEnum):
     CPU = "cpu"
 
 
+class ToolMode(StrEnum):
+    NATIVE = "native"
+    EMULATED = "emulated"
+    NONE = "none"
+
+
+class ToolSpec(BaseModel):
+    mode: ToolMode = ToolMode.NONE
+    jinja: bool = False
+    protocol: str = "hermes_xml"
+    grammar: bool = False
+
+
 class ModelSpec(BaseModel):
     kind: ModelKind
     path: str | None = None
@@ -26,6 +39,7 @@ class ModelSpec(BaseModel):
     weight_mb: int = 0
     kv_mb_per_token: float = 0.0
     extra_args: list[str] = Field(default_factory=list)
+    tools: ToolSpec = Field(default_factory=ToolSpec)
     base_hf_id: str | None = None
     transformer_subfolder: str | None = None
 
@@ -40,6 +54,8 @@ class ModelSpec(BaseModel):
             raise ValueError("only llama models may declare a port")
         if self.base_hf_id is not None and self.kind != ModelKind.DIFFUSERS:
             raise ValueError("base_hf_id is only valid for diffusers models")
+        if self.tools.mode != ToolMode.NONE and self.kind != ModelKind.LLAMA:
+            raise ValueError("only llama models may declare tool calling")
         return self
 
 

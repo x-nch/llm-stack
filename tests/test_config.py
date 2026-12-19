@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from xnch_llm.config import ModelKind, load_config
+from xnch_llm.config import ModelKind, ToolMode, load_config
 from xnch_llm.errors import ConfigError
 
 CONFIG_DIR = Path(__file__).parent.parent / "config"
@@ -92,3 +92,22 @@ def test_base_hf_id_requires_diffusers_kind():
 
     with pytest.raises(ValidationError, match="base_hf_id"):
         ModelSpec(kind="llama", path="/m.gguf", port=8080, base_hf_id="Qwen/Qwen-Image-2.1")
+
+
+def test_tools_spec_parsed_and_defaulted(tmp_path):
+    models = MIN_MODELS.replace(
+        "port: 8080", "port: 8080, tools: {mode: native, jinja: true}"
+    )
+    _write_minimal(tmp_path, models)
+    cfg = load_config(tmp_path)
+    assert cfg.models["ornith"].tools.mode == ToolMode.NATIVE
+    assert cfg.models["ornith"].tools.jinja is True
+    assert cfg.models["uitars"].tools.mode == ToolMode.NONE
+    assert cfg.models["uitars"].tools.jinja is False
+
+
+def test_cpu_model_rejects_tool_mode(tmp_path):
+    models = MIN_MODELS + "\n  kokoro: {kind: cpu, hf_id: hexgrad/Kokoro-82M, tools: {mode: emulated}}\n"
+    _write_minimal(tmp_path, models)
+    with pytest.raises(ConfigError):
+        load_config(tmp_path)
