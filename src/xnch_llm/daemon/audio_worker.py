@@ -20,7 +20,7 @@ class AudioWorker(Protocol):
 
     async def synthesize(self, text: str, voice: str, speed: float) -> Path: ...
 
-    async def transcribe(self, audio: bytes) -> str: ...
+    async def transcribe(self, audio: bytes, language: str | None = None) -> str: ...
 
 
 class StubAudioWorker:
@@ -38,7 +38,7 @@ class StubAudioWorker:
     async def synthesize(self, text: str, voice: str, speed: float) -> Path:
         raise NotImplementedError("audio worker not installed")
 
-    async def transcribe(self, audio: bytes) -> str:
+    async def transcribe(self, audio: bytes, language: str | None = None) -> str:
         raise NotImplementedError("audio worker not installed")
 
 
@@ -71,6 +71,40 @@ def _synthesize(pipe: Any, output_dir: Path, text: str, voice: str, speed: float
     path = output_dir / f"tts-{int(time.time() * 1000)}.wav"
     _write_wav(path, audio, SAMPLE_RATE)
     return path
+
+
+def _load_mms(hf_id: str) -> Any:
+    from transformers import AutoTokenizer, VitsModel
+
+    return (VitsModel.from_pretrained(hf_id), AutoTokenizer.from_pretrained(hf_id))
+
+
+def _synthesize_mms(pair: Any, output_dir: Path, text: str) -> Path:
+    import torch
+
+    model, tokenizer = pair
+    inputs = tokenizer(text, return_tensors="pt")
+    with torch.no_grad():
+        waveform = model(**inputs).waveform
+    audio = waveform.squeeze().cpu().numpy().astype("float32")
+    path = output_dir / f"tts-kn-{int(time.time() * 1000)}.wav"
+    _write_wav(path, audio, model.config.sampling_rate)
+    return path
+
+
+def _load_faster_whisper(hf_id: str) -> Any:
+    from faster_whisper import WhisperModel
+
+    return WhisperModel(hf_id, device="cpu", compute_type="int8")
+
+
+def _transcribe_faster_whisper(model: Any, audio: bytes, language: str | None) -> str:
+    samples, sample_rate = _decode(audio)
+    samples = _resample(samples, sample_rate, WHISPER_SAMPLE_RATE)
+    segments, _info = model.transcribe(
+        samples, language=language, beam_size=5, vad_filter=True
+    )
+    return " ".join(seg.text.strip() for seg in segments).strip()
 
 
 def _decode(data: bytes) -> tuple[Any, int]:
@@ -125,8 +159,14 @@ class RealAudioWorker:
         async with self._lock:
             if name in self._pipelines:
                 return
-            factory = self._tts_factory if name == "kokoro" else self._stt_factory
-            self._pipelines[name] = await asyncio.to_thread(factory)
+            if name == "kokoro":
+                self._pipelines[name] = await asyncio.to_thread(self._tts_factory)
+            elif "mms" in name:
+                self._pipelines[name] = await asyncio.to_thread(_load_mms, spec.hf_id)
+            elif "large" in name:
+                self._pipelines[name] = await asyncio.to_thread(_load_faster_whisper, spec.hf_id)
+            else:
+                self._pipelines[name] = await asyncio.to_thread(self._stt_factory)
 
     async def unload(self, name: str) -> None:
         async with self._lock:
@@ -134,6 +174,9 @@ class RealAudioWorker:
 
     async def synthesize(self, text: str, voice: str, speed: float) -> Path:
         async with self._lock:
+            mms = self._pipelines.get("mms-tts-kan")
+            if mms is not None and voice.lower() in ("kn", "kan", "kannada"):
+                return await asyncio.to_thread(_synthesize_mms, mms, self._output_dir, text)
             pipe = self._pipelines.get("kokoro")
             if pipe is None:
                 raise RuntimeError("kokoro not loaded")
@@ -141,11 +184,14 @@ class RealAudioWorker:
                 _synthesize, pipe, self._output_dir, text, voice, speed
             )
 
-    async def transcribe(self, audio: bytes) -> str:
+    async def transcribe(self, audio: bytes, language: str | None = None) -> str:
         async with self._lock:
+            fw = self._pipelines.get("whisper-large-v3")
+            if fw is not None:
+                return await asyncio.to_thread(_transcribe_faster_whisper, fw, audio, language)
             pipe = self._pipelines.get("whisper-tiny")
             if pipe is None:
-                raise RuntimeError("whisper-tiny not loaded")
+                raise RuntimeError("no whisper model loaded")
             return await asyncio.to_thread(_transcribe, pipe, audio)
 
 
@@ -173,7 +219,7 @@ class FakeAudioWorker:
         self.calls.append(("tts", text))
         return self._wav_path
 
-    async def transcribe(self, audio: bytes) -> str:
+    async def transcribe(self, audio: bytes, language: str | None = None) -> str:
         self.calls.append(("stt", len(audio)))
         return self._transcript
 

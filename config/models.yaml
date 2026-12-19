@@ -34,7 +34,7 @@ models:
   coder-14b:
     kind: llama
     path: /home/x-nch/llm-stack/models/qwen2.5-coder-14b-instruct-q4_k_m.gguf
-    port: 8084
+    port: 8086
     max_ctx: 131072
     default_ctx: 131072
     ngl: 99
@@ -44,9 +44,15 @@ models:
   kokoro:
     kind: cpu
     hf_id: hexgrad/Kokoro-82M
+  mms-tts-kan:
+    kind: cpu
+    hf_id: facebook/mms-tts-kan
   whisper-tiny:
     kind: cpu
     hf_id: openai/whisper-tiny
+  whisper-large-v3:
+    kind: cpu
+    hf_id: Systran/faster-whisper-large-v3
   flux-schnell:
     kind: diffusers
     hf_id: black-forest-labs/FLUX.1-schnell

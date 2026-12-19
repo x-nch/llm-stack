@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 
 import pytest
@@ -224,6 +225,7 @@ async def test_reaper_loop_reaps_until_cancelled():
     from xnch_llm.daemon.orchestrator import reaper_loop
 
     calls = 0
+    fallbacks = 0
 
     class FakeOrch:
         async def reap_idle(self):
@@ -231,9 +233,69 @@ async def test_reaper_loop_reaps_until_cancelled():
             calls += 1
             return []
 
+        async def ensure_fallback(self):
+            nonlocal fallbacks
+            fallbacks += 1
+
     task = asyncio.create_task(reaper_loop(FakeOrch(), 0.01))
     await asyncio.sleep(0.05)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     assert calls >= 2
+    assert fallbacks == calls
+
+
+def _config_with_idle_stack(tmp_path) -> AppConfig:
+    config = _config(tmp_path)
+    config.stacks[5] = StackSpec(
+        id=5,
+        name="idle",
+        models=[StackModel(name="ornith", ctx=8192, idle_timeout_s=10)],
+    )
+    return config
+
+
+async def test_ensure_fallback_loads_ornith_when_idle(make_orch):
+    orch = make_orch()
+    loaded = await orch.ensure_fallback(require_no_stack=True)
+    assert loaded == "ornith"
+    assert "ornith" in orch.processes.running()
+
+
+async def test_ensure_fallback_skips_when_model_running(make_orch):
+    orch = make_orch()
+    await orch.load_model("qwen3")
+    loaded = await orch.ensure_fallback(require_no_stack=True)
+    assert loaded is None
+    assert set(orch.processes.running()) == {"qwen3"}
+
+
+async def test_ensure_fallback_skips_active_stack_on_startup(make_orch):
+    orch = make_orch()
+    orch.state.set_active_stack(1)
+    loaded = await orch.ensure_fallback(require_no_stack=True)
+    assert loaded is None
+    assert not orch.processes.running()
+
+
+async def test_ensure_fallback_after_reap_loads_ornith(make_orch, tmp_path):
+    orch = make_orch(_config_with_idle_stack(tmp_path))
+    await orch.activate(5)
+    assert "ornith" in orch.processes.running()
+    reaped = await orch.reap_idle(now=time.time() + 60)
+    assert reaped == ["ornith"]
+    assert not orch.processes.running()
+    loaded = await orch.ensure_fallback()
+    assert loaded == "ornith"
+    assert "ornith" in orch.processes.running()
+
+
+async def test_ensure_fallback_failure_records_event(make_orch, tmp_path):
+    config = _config(tmp_path)
+    config.settings.fallback_model = "missing"
+    orch = make_orch(config)
+    loaded = await orch.ensure_fallback()
+    assert loaded is None
+    assert not orch.processes.running()
+    assert "fallback_load_failed" in [e.kind for e in orch.state.events()]

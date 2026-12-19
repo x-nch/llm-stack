@@ -309,6 +309,24 @@ class Orchestrator:
             models=views,
         )
 
+    async def ensure_fallback(self, require_no_stack: bool = False) -> str | None:
+        """Load the fallback model when nothing else is running.
+
+        Returns the loaded model name, or None when something is already running, the
+        active stack should be left alone, or the load failed.
+        """
+        if self._running_names():
+            return None
+        if require_no_stack and self._state.get_active_stack() is not None:
+            return None
+        name = self._config.settings.fallback_model
+        try:
+            await self.load_model(name)
+        except Exception as exc:  # noqa: BLE001 - a failed fallback must not take the daemon down
+            self._state.add_event("fallback_load_failed", model=name, detail={"error": str(exc)})
+            return None
+        return name
+
     async def reap_idle(self, now: float | None = None) -> list[str]:
         stack_id = self._state.get_active_stack()
         if stack_id is None:
@@ -334,5 +352,6 @@ async def reaper_loop(orch: Orchestrator, interval_s: float) -> None:
         await asyncio.sleep(interval_s)
         try:
             await orch.reap_idle()
+            await orch.ensure_fallback()
         except Exception:  # noqa: BLE001, S112 - the reaper must survive transient errors
             continue

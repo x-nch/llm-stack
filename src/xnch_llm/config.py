@@ -105,6 +105,7 @@ class Settings(BaseModel):
     health_timeout_s: int = 180
     stop_timeout_s: int = 10
     reaper_interval_s: int = 60
+    fallback_model: str = "ornith"
 
 
 class AppConfig(BaseModel):

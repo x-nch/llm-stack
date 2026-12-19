@@ -78,6 +78,24 @@ async def test_chat_streaming(client):
     assert "[DONE]" in body
 
 
+async def test_chat_surfaces_upstream_error(client):
+    await client.post("/stacks/1/activate")
+    resp = await client.post(
+        "/chat",
+        json={
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "hello"},
+                {"role": "assistant", "content": "again"},
+            ],
+            "model": "ornith",
+            "stream": False,
+        },
+    )
+    assert resp.status_code == 400
+    assert "2 or more assistant messages" in resp.json()["detail"]
+
+
 async def test_chat_unloaded_model_409(client):
     resp = await client.post(
         "/chat",
@@ -280,12 +298,37 @@ async def test_reaper_lifespan_starts_and_stops():
             calls += 1
             return []
 
+        async def ensure_fallback(self, require_no_stack: bool = False):
+            pass
+
     async with reaper_lifespan(FakeOrch(), 0.01):
         await asyncio.sleep(0.03)
     observed = calls
     assert observed >= 1
     await asyncio.sleep(0.03)
     assert calls == observed
+
+
+async def test_reaper_lifespan_loads_fallback_on_startup(tmp_path):
+    from xnch_llm.daemon.app import reaper_lifespan
+
+    config = _config(tmp_path)
+    orch = _orchestrator(config, tmp_path)
+    async with reaper_lifespan(orch, 60):
+        assert "ornith" in orch.processes.running()
+    await orch.deactivate()
+
+
+async def test_reaper_lifespan_skips_fallback_when_running(tmp_path):
+    from xnch_llm.daemon.app import reaper_lifespan
+
+    config = _config(tmp_path)
+    orch = _orchestrator(config, tmp_path)
+    await orch.load_model("qwen3")
+    async with reaper_lifespan(orch, 60):
+        assert "ornith" not in orch.processes.running()
+        assert "qwen3" in orch.processes.running()
+    await orch.deactivate()
 
 
 async def test_media_prompt_falls_back_when_model_output_not_json(client):

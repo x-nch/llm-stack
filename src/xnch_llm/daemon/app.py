@@ -93,6 +93,29 @@ def _audio_not_installed() -> HTTPException:
     return HTTPException(status_code=501, detail="audio worker not installed")
 
 
+def _upstream_error(resp: httpx.Response) -> HTTPException:
+    message = resp.text or f"HTTP {resp.status_code}"
+    with suppress(ValueError, AttributeError):
+        error = resp.json().get("error")
+        if isinstance(error, dict):
+            message = str(error.get("message") or error)
+        elif error:
+            message = str(error)
+    return HTTPException(
+        status_code=resp.status_code if resp.status_code >= 400 else 502,
+        detail=f"upstream model error: {message}",
+    )
+
+
+def _completion_data(resp: httpx.Response) -> dict[str, Any]:
+    data: Any = None
+    with suppress(ValueError):
+        data = resp.json()
+    if resp.status_code >= 400 or not isinstance(data, dict) or not data.get("choices"):
+        raise _upstream_error(resp)
+    return data
+
+
 def _default_chat_model(running: set[str]) -> str:
     for preferred in ("ornith", "qwen3-14b", "coder-14b", "security", "uitars"):
         if preferred in running:
@@ -102,6 +125,7 @@ def _default_chat_model(running: set[str]) -> str:
 
 @asynccontextmanager
 async def reaper_lifespan(orch: Orchestrator, interval_s: float) -> AsyncIterator[None]:
+    await orch.ensure_fallback(require_no_stack=True)
     task = asyncio.create_task(reaper_loop(orch, interval_s))
     try:
         yield
@@ -261,8 +285,7 @@ def create_app(
                     resp = await client.post(
                         f"http://127.0.0.1:{port}/v1/chat/completions", json=tool_payload
                     )
-                    data: dict[str, Any] = resp.json()
-                    return data
+                    return _completion_data(resp)
 
             content, records = await run_tool_loop(complete, messages, executor)
             if req.session_id:
@@ -294,7 +317,7 @@ def create_app(
 
             return StreamingResponse(gen(), media_type="text/event-stream")
         resp = await _chat_completion(port, payload)
-        data = resp.json()
+        data = _completion_data(resp)
         content = data["choices"][0]["message"]["content"]
         if req.session_id:
             state.add_message(req.session_id, "user", req.messages[-1].content)
@@ -316,7 +339,10 @@ def create_app(
         resp = await _chat_completion(
             port, {"messages": [{"role": "user", "content": text}], "stream": False}
         )
-        return {"content": resp.json()["choices"][0]["message"]["content"], "model": "security"}
+        return {
+            "content": _completion_data(resp)["choices"][0]["message"]["content"],
+            "model": "security",
+        }
 
     @app.post("/webui", dependencies=[Depends(check_auth)])
     async def webui(req: WebuiRequest) -> dict[str, Any]:
@@ -328,7 +354,7 @@ def create_app(
             port, {"messages": [{"role": "user", "content": text}], "stream": False}
         )
         return {
-            "code": resp.json()["choices"][0]["message"]["content"],
+            "code": _completion_data(resp)["choices"][0]["message"]["content"],
             "language": req.framework,
             "model": "coder-14b",
         }
@@ -394,7 +420,7 @@ def create_app(
                 "max_tokens": 256,
             },
         )
-        text = resp.json()["choices"][0]["message"]["content"]
+        text = _completion_data(resp)["choices"][0]["message"]["content"]
         parsed = parse_enhancement(text, req.prompt)
         seed = req.seed if req.seed is not None else random.randint(0, 2**31 - 1)
         return {"positive": parsed["positive"], "negative": parsed["negative"], "seed": seed}
@@ -403,22 +429,29 @@ def create_app(
     async def audio_synthesize(req: AudioRequest) -> dict[str, Any]:
         if isinstance(orchestrator.audio, StubAudioWorker):
             raise _audio_not_installed()
-        await orchestrator.load_model("kokoro")
+        kannada = req.voice.lower() in ("kn", "kan", "kannada")
+        model_name = "mms-tts-kan" if kannada else "kokoro"
+        await orchestrator.load_model(model_name)
         path = await orchestrator.audio.synthesize(req.text, req.voice, req.speed)
         return {
             "path": str(path),
             "url": f"/audio/files/{Path(path).name}",
-            "model": "kokoro",
+            "model": model_name,
             "voice": req.voice,
         }
 
     @app.post("/audio/transcribe", dependencies=[Depends(check_auth)])
-    async def audio_transcribe(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+    async def audio_transcribe(
+        file: Annotated[UploadFile, File()],
+        language: Annotated[str | None, Form()] = None,
+        model: Annotated[str, Form()] = "whisper-large-v3",
+    ) -> dict[str, Any]:
         if isinstance(orchestrator.audio, StubAudioWorker):
             raise _audio_not_installed()
-        await orchestrator.load_model("whisper-tiny")
-        text = await orchestrator.audio.transcribe(await file.read())
-        return {"text": text, "model": "whisper-tiny"}
+        await orchestrator.load_model(model)
+        text = await orchestrator.audio.transcribe(await file.read(), language=language or None)
+        print(f"transcribe model={model} language={language or 'auto'} chars={len(text)}", flush=True)
+        return {"text": text, "model": model}
 
     def _validate_image(data: bytes) -> None:
         import io
