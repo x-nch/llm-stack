@@ -9,6 +9,7 @@ models:
     weight_mb: 5900
     kv_mb_per_token: 0.036
     extra_args: ["--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "-b", "512"]
+    tools: {mode: native, jinja: true}
   security:
     kind: llama
     path: /home/x-nch/llm-stack/models/Qwen2.5-7B-Instruct-abliterated.i1-Q4_K_M.gguf
@@ -19,6 +20,7 @@ models:
     weight_mb: 4800
     kv_mb_per_token: 0.014
     extra_args: ["--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "-b", "512"]
+    tools: {mode: emulated, protocol: hermes_xml}
   qwen3-14b:
     kind: llama
     path: /home/x-nch/llm-stack/models/Qwen3-14B-Q4_K_M.gguf
@@ -31,6 +33,7 @@ models:
     extra_args:
       ["--cache-type-k", "q4_0", "--cache-type-v", "q4_0",
        "--rope-scaling", "yarn", "--rope-scale", "4", "--yarn-orig-ctx", "32768", "-b", "512"]
+    tools: {mode: native, jinja: true}
   coder-14b:
     kind: llama
     path: /home/x-nch/llm-stack/models/qwen2.5-coder-14b-instruct-q4_k_m.gguf
@@ -41,6 +44,7 @@ models:
     weight_mb: 9200
     kv_mb_per_token: 0.020
     extra_args: ["--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "-b", "512"]
+    tools: {mode: emulated, protocol: hermes_xml}
   kokoro:
     kind: cpu
     hf_id: hexgrad/Kokoro-82M
@@ -88,3 +92,4 @@ models:
     ngl: 99
     weight_mb: 400
     kv_mb_per_token: 0.001
+    tools: {mode: none}
