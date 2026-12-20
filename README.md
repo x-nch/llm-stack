@@ -60,3 +60,18 @@ xnch-llm ui --daemon-url http://127.0.0.1:8765     # Gradio at http://127.0.0.1:
 RAG is provided by the separate `ragd` service on Node B (`POST /search`); the daemon reaches
 it via `settings.rag.base_url` and `/chat` accepts `use_rag`. Media generation (Flux/Wan) runs
 through the diffusers media worker when `torch`/`diffusers` are installed on the GPU box.
+
+### Tool calling
+
+`POST /chat` accepts OpenAI-style `tools` and `tool_choice`. Whether a model can
+use them is declared per model in `config/models.yaml`:
+
+- `mode: native` - the model's chat template implements tools; llama-server runs
+  with `--jinja` and returns `tool_calls` directly.
+- `mode: emulated` - llm-stack renders the schemas into the prompt and parses
+  `<tool_call>` (or JSON) from the reply.
+- `mode: none` - the request is rejected with HTTP 400.
+
+The response adds `tool_calls` and `finish_reason` when `tools` was sent. Tool
+execution is the caller's job; the legacy `server_tools: true` flag keeps
+llm-stack's built-in web-tool loop. Streaming is not supported with `tools`.
