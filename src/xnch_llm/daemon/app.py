@@ -118,6 +118,11 @@ def _completion_data(resp: httpx.Response) -> dict[str, Any]:
     return data
 
 
+async def _chat_completion(port: int, payload: dict[str, Any]) -> httpx.Response:
+    async with httpx.AsyncClient(timeout=None) as client:
+        return await client.post(f"http://127.0.0.1:{port}/v1/chat/completions", json=payload)
+
+
 def _default_chat_model(running: set[str]) -> str:
     for preferred in ("ornith", "qwen3-14b", "coder-14b", "security", "uitars"):
         if preferred in running:
@@ -177,10 +182,6 @@ def create_app(
                 f"model '{model}' is not loaded; activate a stack or load it first"
             )
         return running[model].port
-
-    async def _chat_completion(port: int, payload: dict[str, Any]) -> httpx.Response:
-        async with httpx.AsyncClient(timeout=None) as client:
-            return await client.post(f"http://127.0.0.1:{port}/v1/chat/completions", json=payload)
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -313,6 +314,10 @@ def create_app(
                 ],
             }
         payload = {"messages": messages, "stream": req.stream}
+        if req.tools and mode == ToolMode.NATIVE:
+            payload["tools"] = req.tools
+            if req.tool_choice is not None:
+                payload["tool_choice"] = req.tool_choice
         if req.stream:
 
             async def gen() -> AsyncIterator[bytes]:
@@ -328,17 +333,23 @@ def create_app(
             return StreamingResponse(gen(), media_type="text/event-stream")
         resp = await _chat_completion(port, payload)
         data = _completion_data(resp)
-        content = data["choices"][0]["message"]["content"]
+        choice = data["choices"][0]
+        message = choice.get("message") or {}
+        content = message.get("content")
         if req.session_id:
             state.add_message(req.session_id, "user", req.messages[-1].content)
-            state.add_message(req.session_id, "assistant", content)
-        return {
+            state.add_message(req.session_id, "assistant", content or "")
+        out = {
             "content": content,
             "model": model,
             "usage": data.get("usage"),
             "sources": sources,
             "rag_warning": rag_warning,
         }
+        if req.tools:
+            out["tool_calls"] = message.get("tool_calls") or []
+            out["finish_reason"] = choice.get("finish_reason")
+        return out
 
     @app.post("/security", dependencies=[Depends(check_auth)])
     async def security_query(req: SecurityRequest) -> dict[str, Any]:

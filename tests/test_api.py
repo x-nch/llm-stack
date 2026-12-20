@@ -2,6 +2,7 @@ import httpx
 import pytest
 
 from test_orchestrator import _config, _orchestrator
+from xnch_llm.config import ToolMode, ToolSpec
 from xnch_llm.daemon.app import create_app
 
 
@@ -12,6 +13,7 @@ async def make_client(tmp_path):
 
     def factory(media=None, rag=None, audio=None, search=None):
         config = _config(tmp_path)
+        config.models["ornith"].tools = ToolSpec(mode=ToolMode.NATIVE, jinja=True)
         orch = _orchestrator(config, tmp_path, media=media, audio=audio)
         transport = httpx.ASGITransport(
             app=create_app(orch, config, orch.state, rag=rag, search=search)
@@ -408,3 +410,49 @@ async def test_tools_rejected_when_model_has_no_tool_support(client):
     )
     assert resp.status_code == 400
     assert "does not support tool calling" in resp.json()["detail"]
+
+
+class _FakeCompletion:
+    status_code = 200
+    text = ""
+
+    def __init__(self, message: dict):
+        self._message = message
+
+    def json(self):
+        return {"choices": [{"message": self._message, "finish_reason": "tool_calls"}]}
+
+
+async def test_native_tools_passthrough(client, monkeypatch):
+    await client.post("/stacks/1/activate")
+    captured = {}
+
+    async def fake(port, payload):
+        captured.update(payload)
+        return _FakeCompletion(
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "web_search", "arguments": "{\"query\": \"x\"}"},
+                    }
+                ],
+            }
+        )
+
+    monkeypatch.setattr("xnch_llm.daemon.app._chat_completion", fake)
+    resp = await client.post(
+        "/chat",
+        json={
+            "model": "ornith",
+            "messages": [{"role": "user", "content": "go"}],
+            "tools": [{"type": "function", "function": {"name": "web_search", "parameters": {}}}],
+        },
+    )
+    body = resp.json()
+    assert captured["tools"][0]["function"]["name"] == "web_search"
+    assert body["tool_calls"][0]["function"]["name"] == "web_search"
+    assert body["finish_reason"] == "tool_calls"
