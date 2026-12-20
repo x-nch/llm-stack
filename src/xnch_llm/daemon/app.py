@@ -19,6 +19,7 @@ from .orchestrator import Orchestrator, StatusReport, reaper_loop
 from .prompt_enhancer import ENHANCE_SYSTEM_PROMPT, parse_enhancement
 from .rag import RagClient, assemble_rag_messages
 from .state import StateStore
+from .tool_calls import parse_tool_calls, render_tools_prompt
 from .tools import ToolExecutor, run_tool_loop
 from .web import WebSearchProvider, make_search_provider
 
@@ -270,6 +271,11 @@ def create_app(
                 raise HTTPException(400, "streaming is not supported with tools")
         port = _loaded_port(model)
         messages = [m.model_dump() for m in req.messages]
+        if req.tools and mode == ToolMode.EMULATED:
+            messages = [
+                {"role": "system", "content": render_tools_prompt(req.tools)},
+                *messages,
+            ]
         sources: list[dict[str, Any]] = []
         rag_warning: str | None = None
         if req.use_rag and rag is not None:
@@ -347,7 +353,13 @@ def create_app(
             "rag_warning": rag_warning,
         }
         if req.tools:
-            out["tool_calls"] = message.get("tool_calls") or []
+            if mode == ToolMode.EMULATED:
+                spec = config.models[model]
+                content, tool_calls = parse_tool_calls(content or "", spec.tools.protocol)
+            else:
+                tool_calls = message.get("tool_calls") or []
+            out["content"] = content
+            out["tool_calls"] = tool_calls
             out["finish_reason"] = choice.get("finish_reason")
         return out
 

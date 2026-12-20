@@ -11,9 +11,10 @@ async def make_client(tmp_path):
     orchs = []
     clients = []
 
-    def factory(media=None, rag=None, audio=None, search=None):
+    def factory(media=None, rag=None, audio=None, search=None, tools=None):
         config = _config(tmp_path)
-        config.models["ornith"].tools = ToolSpec(mode=ToolMode.NATIVE, jinja=True)
+        for name, spec in (tools or {}).items():
+            config.models[name].tools = spec
         orch = _orchestrator(config, tmp_path, media=media, audio=audio)
         transport = httpx.ASGITransport(
             app=create_app(orch, config, orch.state, rag=rag, search=search)
@@ -423,7 +424,8 @@ class _FakeCompletion:
         return {"choices": [{"message": self._message, "finish_reason": "tool_calls"}]}
 
 
-async def test_native_tools_passthrough(client, monkeypatch):
+async def test_native_tools_passthrough(make_client, monkeypatch):
+    client = make_client(tools={"ornith": ToolSpec(mode=ToolMode.NATIVE, jinja=True)})
     await client.post("/stacks/1/activate")
     captured = {}
 
@@ -450,9 +452,45 @@ async def test_native_tools_passthrough(client, monkeypatch):
             "model": "ornith",
             "messages": [{"role": "user", "content": "go"}],
             "tools": [{"type": "function", "function": {"name": "web_search", "parameters": {}}}],
+            "tool_choice": "auto",
         },
     )
     body = resp.json()
     assert captured["tools"][0]["function"]["name"] == "web_search"
+    assert captured["tool_choice"] == "auto"
     assert body["tool_calls"][0]["function"]["name"] == "web_search"
     assert body["finish_reason"] == "tool_calls"
+
+
+async def test_emulated_tools_roundtrip(make_client, monkeypatch):
+    client = make_client(tools={"security": ToolSpec(mode=ToolMode.EMULATED)})
+    await client.post("/stacks/1/activate")
+    await client.post("/models/security/load")
+    captured = {}
+
+    async def fake(port, payload):
+        captured.update(payload)
+        return _FakeCompletion(
+            {
+                "role": "assistant",
+                "content": '<tool_call>{"name": "web_search", "arguments": {"query": "x"}}</tool_call>',
+            }
+        )
+
+    monkeypatch.setattr("xnch_llm.daemon.app._chat_completion", fake)
+    resp = await client.post(
+        "/chat",
+        json={
+            "model": "security",
+            "messages": [{"role": "user", "content": "go"}],
+            "tools": [{"type": "function", "function": {"name": "web_search", "parameters": {}}}],
+            "tool_choice": "auto",
+        },
+    )
+    body = resp.json()
+    assert captured["messages"][0]["role"] == "system"
+    assert "web_search" in captured["messages"][0]["content"]
+    assert "tools" not in captured  # schemas go in the prompt, not the payload
+    assert "tool_choice" not in captured
+    assert body["content"] == ""
+    assert body["tool_calls"][0]["function"]["name"] == "web_search"

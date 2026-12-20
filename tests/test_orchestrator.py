@@ -40,6 +40,14 @@ def _config(tmp_path, reserve_gb: float = 3) -> AppConfig:
         "prompt-enhancer": ModelSpec(
             kind="llama", path="/tmp/f.gguf", port=18082, weight_mb=400, max_ctx=4096
         ),
+        "security": ModelSpec(
+            kind="llama",
+            path="/tmp/f.gguf",
+            port=18083,
+            weight_mb=2000,
+            kv_mb_per_token=0.01,
+            max_ctx=32768,
+        ),
         "kokoro": ModelSpec(kind="cpu", hf_id="hexgrad/Kokoro-82M"),
         "whisper-tiny": ModelSpec(kind="cpu", hf_id="openai/whisper-tiny"),
         "whisper-large-v3": ModelSpec(kind="cpu", hf_id="Systran/faster-whisper-large-v3"),
