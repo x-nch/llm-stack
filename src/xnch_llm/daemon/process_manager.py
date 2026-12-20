@@ -22,7 +22,7 @@ def build_flags(spec: ModelSpec, ctx: int, parallel: int = 1) -> list[str]:
     if parallel > 1:
         flags += ["--parallel", str(parallel)]
     flags += list(spec.extra_args)
-    if spec.tools.jinja:
+    if spec.tools.jinja and "--jinja" not in flags:
         flags.append("--jinja")
     return flags
 

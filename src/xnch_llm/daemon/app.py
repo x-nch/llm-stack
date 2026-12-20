@@ -38,6 +38,8 @@ _HTTP_STATUS = {
 class Message(BaseModel):
     role: str
     content: str
+    tool_call_id: str | None = None
+    tool_calls: list[dict[str, Any]] | None = None
 
 
 class ChatRequest(BaseModel):
@@ -270,7 +272,7 @@ def create_app(
             if req.stream:
                 raise HTTPException(400, "streaming is not supported with tools")
         port = _loaded_port(model)
-        messages = [m.model_dump() for m in req.messages]
+        messages = [m.model_dump(exclude_none=True) for m in req.messages]
         if req.tools and mode == ToolMode.EMULATED:
             messages = [
                 {"role": "system", "content": render_tools_prompt(req.tools)},
@@ -353,14 +355,22 @@ def create_app(
             "rag_warning": rag_warning,
         }
         if req.tools:
+            tool_call_error: str | None = None
             if mode == ToolMode.EMULATED:
                 spec = config.models[model]
-                content, tool_calls = parse_tool_calls(content or "", spec.tools.protocol)
+                content, tool_calls, skipped = parse_tool_calls(
+                    content or "", spec.tools.protocol
+                )
+                if skipped:
+                    label = "block" if skipped == 1 else "blocks"
+                    tool_call_error = f"{skipped} malformed tool_call {label} left in content"
             else:
                 tool_calls = message.get("tool_calls") or []
             out["content"] = content
             out["tool_calls"] = tool_calls
-            out["finish_reason"] = choice.get("finish_reason")
+            out["finish_reason"] = "tool_calls" if tool_calls else choice.get("finish_reason")
+            if tool_call_error:
+                out["tool_call_error"] = tool_call_error
         return out
 
     @app.post("/security", dependencies=[Depends(check_auth)])

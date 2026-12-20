@@ -1,6 +1,6 @@
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field, model_validator
@@ -23,7 +23,7 @@ class ToolMode(StrEnum):
 class ToolSpec(BaseModel):
     mode: ToolMode = ToolMode.NONE
     jinja: bool = False
-    protocol: str = "hermes_xml"
+    protocol: Literal["hermes_xml", "json"] = "hermes_xml"
     grammar: bool = False
 
 

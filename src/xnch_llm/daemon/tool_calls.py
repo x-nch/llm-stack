@@ -3,6 +3,7 @@ import re
 from typing import Any
 
 _TOOL_CALL = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL)
+_FENCE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 
 
 def render_tools_prompt(tools: list[dict[str, Any]]) -> str:
@@ -18,6 +19,14 @@ def render_tools_prompt(tools: list[dict[str, Any]]) -> str:
         params = json.dumps(fn.get("parameters", {}), separators=(",", ":"))
         lines.append(f"- {name}: {desc} parameters={params}")
     return "\n".join(lines)
+
+
+def _loads(block: str) -> Any:
+    block = block.strip()
+    fence = _FENCE.fullmatch(block)
+    if fence:
+        block = fence.group(1)
+    return json.loads(block)
 
 
 def _normalize_call(data: Any) -> tuple[str, dict[str, Any]] | None:
@@ -50,22 +59,35 @@ def _to_openai(pairs: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
 
 def parse_tool_calls(
     text: str, protocol: str = "hermes_xml"
-) -> tuple[str, list[dict[str, Any]]]:
+) -> tuple[str, list[dict[str, Any]], int]:
+    """Split model output into leftover content, normalized calls and a skipped count.
+
+    Blocks that fail to parse are left in content; ``skipped`` is how many.
+    """
     if protocol == "json":
         try:
-            data = json.loads(text)
+            data = _loads(text)
         except json.JSONDecodeError:
-            return text, []
+            return text, [], 0
         items = data if isinstance(data, list) else [data]
-        pairs = [p for p in map(_normalize_call, items) if p is not None]
-        return ("" if pairs else text), _to_openai(pairs)
-    pairs = []
-    for block in _TOOL_CALL.findall(text):
+        json_pairs = [p for p in map(_normalize_call, items) if p is not None]
+        return ("" if json_pairs else text), _to_openai(json_pairs), 0
+    pairs: list[tuple[str, dict[str, Any]]] = []
+    parts: list[str] = []
+    last = 0
+    skipped = 0
+    for match in _TOOL_CALL.finditer(text):
         try:
-            data = json.loads(block)
+            norm = _normalize_call(_loads(match.group(1)))
         except json.JSONDecodeError:
+            norm = None
+        if norm is None:
+            skipped += 1
             continue
-        norm = _normalize_call(data)
-        if norm is not None:
-            pairs.append(norm)
-    return _TOOL_CALL.sub("", text).strip(), _to_openai(pairs)
+        pairs.append(norm)
+        parts.append(text[last : match.start()])
+        last = match.end()
+    if not pairs:
+        return text, [], skipped
+    parts.append(text[last:])
+    return "".join(parts).strip(), _to_openai(pairs), skipped

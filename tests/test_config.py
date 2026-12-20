@@ -111,3 +111,12 @@ def test_cpu_model_rejects_tool_mode(tmp_path):
     _write_minimal(tmp_path, models)
     with pytest.raises(ConfigError):
         load_config(tmp_path)
+
+
+def test_rejects_unknown_tool_protocol(tmp_path):
+    models = MIN_MODELS.replace(
+        "port: 8080", "port: 8080, tools: {mode: emulated, protocol: bogus}"
+    )
+    _write_minimal(tmp_path, models)
+    with pytest.raises(ConfigError, match="protocol"):
+        load_config(tmp_path)

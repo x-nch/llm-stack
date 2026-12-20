@@ -417,11 +417,12 @@ class _FakeCompletion:
     status_code = 200
     text = ""
 
-    def __init__(self, message: dict):
+    def __init__(self, message: dict, finish_reason: str = "tool_calls"):
         self._message = message
+        self._finish_reason = finish_reason
 
     def json(self):
-        return {"choices": [{"message": self._message, "finish_reason": "tool_calls"}]}
+        return {"choices": [{"message": self._message, "finish_reason": self._finish_reason}]}
 
 
 async def test_native_tools_passthrough(make_client, monkeypatch):
@@ -474,7 +475,8 @@ async def test_emulated_tools_roundtrip(make_client, monkeypatch):
             {
                 "role": "assistant",
                 "content": '<tool_call>{"name": "web_search", "arguments": {"query": "x"}}</tool_call>',
-            }
+            },
+            finish_reason="stop",
         )
 
     monkeypatch.setattr("xnch_llm.daemon.app._chat_completion", fake)
@@ -494,3 +496,68 @@ async def test_emulated_tools_roundtrip(make_client, monkeypatch):
     assert "tool_choice" not in captured
     assert body["content"] == ""
     assert body["tool_calls"][0]["function"]["name"] == "web_search"
+    assert body["finish_reason"] == "tool_calls"
+
+
+async def test_emulated_malformed_call_reports_error(make_client, monkeypatch):
+    client = make_client(tools={"security": ToolSpec(mode=ToolMode.EMULATED)})
+    await client.post("/stacks/1/activate")
+    await client.post("/models/security/load")
+
+    async def fake(port, payload):
+        return _FakeCompletion(
+            {"role": "assistant", "content": "<tool_call>not json</tool_call>"},
+            finish_reason="stop",
+        )
+
+    monkeypatch.setattr("xnch_llm.daemon.app._chat_completion", fake)
+    resp = await client.post(
+        "/chat",
+        json={
+            "model": "security",
+            "messages": [{"role": "user", "content": "go"}],
+            "tools": [{"type": "function", "function": {"name": "web_search", "parameters": {}}}],
+        },
+    )
+    body = resp.json()
+    assert body["content"] == "<tool_call>not json</tool_call>"
+    assert body["tool_calls"] == []
+    assert body["tool_call_error"] == "1 malformed tool_call block left in content"
+
+
+async def test_tool_message_roundtrip(make_client, monkeypatch):
+    client = make_client()
+    await client.post("/stacks/1/activate")
+    captured = {}
+
+    async def fake(port, payload):
+        captured.update(payload)
+        return _FakeCompletion({"role": "assistant", "content": "done"})
+
+    monkeypatch.setattr("xnch_llm.daemon.app._chat_completion", fake)
+    resp = await client.post(
+        "/chat",
+        json={
+            "model": "ornith",
+            "messages": [
+                {"role": "user", "content": "go"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "web_search", "arguments": '{"query": "x"}'},
+                        }
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "call_1", "content": "result"},
+            ],
+        },
+    )
+    assert resp.status_code == 200
+    messages = captured["messages"]
+    assert "tool_call_id" not in messages[0]
+    assert messages[1]["tool_calls"][0]["id"] == "call_1"
+    assert messages[2] == {"role": "tool", "content": "result", "tool_call_id": "call_1"}

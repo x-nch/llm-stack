@@ -85,3 +85,10 @@ def test_build_flags_adds_jinja_when_enabled():
 
 def test_build_flags_no_jinja_by_default():
     assert "--jinja" not in build_flags(_spec(8080), ctx=8192)
+
+
+def test_build_flags_jinja_not_duplicated():
+    spec = _spec(
+        8080, tools=ToolSpec(mode=ToolMode.NATIVE, jinja=True), extra_args=["--jinja"]
+    )
+    assert build_flags(spec, ctx=8192).count("--jinja") == 1
